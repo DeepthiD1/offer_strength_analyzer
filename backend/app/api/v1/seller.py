@@ -40,20 +40,22 @@ async def compare_offers(payload: SellerComparisonRequest) -> SellerComparisonRe
     listing_lookup = await reapi_client.fetch_listing(
         property_id=payload.property_id,
         listing_url=payload.listing_url,
+        property_address=payload.property_address,
     )
     if user_reference_snapshot:
         listing_lookup.user_reference = user_reference_snapshot
-    first_offer_price = payload.offers[0].offer_price if payload.offers else 0.0
-    base_listing_price = (
-        listing_lookup.listing.list_price
-        or payload.listing_price
-        or (user_reference_snapshot.list_price if user_reference_snapshot else None)
-        or first_offer_price
-    )
     market_context = await reapi_client.fetch_market_context(
         property_address=payload.property_address,
         property_id=payload.property_id,
         listing_url=payload.listing_url,
+    )
+    first_offer_price = payload.offers[0].offer_price if payload.offers else 0.0
+    base_listing_price = (
+        listing_lookup.listing.list_price
+        or market_context.listing.list_price
+        or payload.listing_price
+        or (user_reference_snapshot.list_price if user_reference_snapshot else None)
+        or first_offer_price
     )
     offer_objects: list[SellerOfferDetails] = []
     market_flag_map: dict[str, list[str]] = {}

@@ -24,10 +24,12 @@ async def verify_listing(payload: ListingLookupRequest) -> ListingLookupResponse
     listing_lookup = await reapi_client.fetch_listing(
         property_id=payload.property_id,
         listing_url=payload.listing_url,
+        property_address=payload.property_address,
     )
     if user_reference_snapshot:
         listing_lookup.user_reference = user_reference_snapshot
     market_context = await reapi_client.fetch_market_context(
+        property_address=payload.property_address,
         property_id=payload.property_id,
         listing_url=payload.listing_url,
     )

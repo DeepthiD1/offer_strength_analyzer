@@ -68,13 +68,17 @@ class REAPIClient:
         return self._parse_market_context(payload)
 
     async def fetch_listing(
-        self, *, property_id: str | None = None, listing_url: str | None = None
+        self,
+        *,
+        property_id: str | None = None,
+        listing_url: str | None = None,
+        property_address: str | None = None,
     ) -> ListingVerification:
         """Return authoritative listing facts for UI prefill."""
         if not self._base_url or not self.settings.reapi_api_key:
             return _blank_verification("REAPI credentials missing; unable to verify listing facts.")
-        if not (property_id or listing_url):
-            return _blank_verification("Provide property_id or listing_url to verify listing facts.")
+        if not (property_id or listing_url or property_address):
+            return _blank_verification("Provide property_id, listing_url, or property_address to verify listing facts.")
 
         url = f"{self._base_url}/v1/listings/lookup"
         params: dict[str, str] = {}
@@ -82,6 +86,8 @@ class REAPIClient:
             params["property_id"] = property_id
         if listing_url:
             params["listing_url"] = listing_url
+        if property_address:
+            params["address"] = property_address
         headers = {
             "Authorization": f"Bearer {self.settings.reapi_api_key}",
             "Accept": "application/json",
@@ -122,7 +128,7 @@ class REAPIClient:
     def _parse_market_context(payload: dict[str, Any]) -> MarketContext:
         property_data = payload.get("property") or payload.get("listing") or {}
         comps_data = payload.get("comparables") or payload.get("comps") or {}
-        metrics_data = payload.get("market") or {}
+        metrics_data = payload.get("market") or payload.get("metrics") or {}
         taxes_data = payload.get("taxes") or {}
         fees_data = payload.get("fees") or {}
 
@@ -134,25 +140,33 @@ class REAPIClient:
             price_history_data=payload.get("price_history"),
         )
         sales = _parse_comparables(comps_data.get("sales") or comps_data.get("recent") or [])
-        avg_ppsqft = comps_data.get("avg_price_per_sqft")
+        avg_ppsqft = _coalesce(comps_data, "avg_price_per_sqft", "avgPricePerSqft")
         if avg_ppsqft is None and sales:
             values = [sale.price_per_sqft for sale in sales if sale.price_per_sqft]
             avg_ppsqft = sum(values) / len(values) if values else None
         comparables = ComparableStats(
-            low_price=_safe_float(comps_data.get("low_price") or comps_data.get("low")),
-            median_price=_safe_float(comps_data.get("median_price") or comps_data.get("median")),
-            high_price=_safe_float(comps_data.get("high_price") or comps_data.get("high")),
+            low_price=_safe_float(_coalesce(comps_data, "low_price", "lowPrice", "low")),
+            median_price=_safe_float(_coalesce(comps_data, "median_price", "medianPrice", "median")),
+            high_price=_safe_float(_coalesce(comps_data, "high_price", "highPrice", "high")),
             average_ppsqft=_safe_float(avg_ppsqft),
             sales=sales,
         )
+        dom_value = _pick(
+            _coalesce(metrics_data, "days_on_market", "daysOnMarket", "dom"),
+            _coalesce(property_data, "days_on_market", "daysOnMarket", "dom"),
+        )
         metrics = MarketMetrics(
-            days_on_market=_safe_int(metrics_data.get("days_on_market") or property_data.get("days_on_market")),
-            area_avg_dom=_safe_int(metrics_data.get("area_average_dom")),
-            market_heat=_safe_str(metrics_data.get("market_heat")),
-            market_type=_safe_str(metrics_data.get("market_type")),
-            typical_closing_days=_safe_int(metrics_data.get("typical_closing_days")),
-            earnest_money_percent=_safe_float(metrics_data.get("earnest_money_percent")),
-            price_reduction_count=_safe_int(metrics_data.get("price_cuts")),
+            days_on_market=_safe_int(dom_value),
+            area_avg_dom=_safe_int(_coalesce(metrics_data, "area_average_dom", "areaAverageDom")),
+            market_heat=_safe_str(_coalesce(metrics_data, "market_heat", "marketHeat")),
+            market_type=_safe_str(_coalesce(metrics_data, "market_type", "marketType")),
+            typical_closing_days=_safe_int(_coalesce(metrics_data, "typical_closing_days", "typicalClosingDays")),
+            earnest_money_percent=_safe_float(
+                _coalesce(metrics_data, "earnest_money_percent", "earnestMoneyPercent")
+            ),
+            price_reduction_count=_safe_int(
+                _coalesce(metrics_data, "price_cuts", "priceCuts", "price_reduction_count", "priceReductionCount")
+            ),
         )
         meta = MarketMeta(
             source=_safe_str(payload.get("source")) or "REAPI",
@@ -188,16 +202,34 @@ def _safe_str(value: Any) -> str | None:
     return text or None
 
 
+def _coalesce(mapping: Any, *keys: str) -> Any:
+    if not isinstance(mapping, dict):
+        return None
+    for key in keys:
+        if key in mapping and mapping[key] not in (None, ""):
+            return mapping[key]
+    return None
+
+
+def _pick(*values: Any) -> Any:
+    for value in values:
+        if value not in (None, ""):
+            return value
+    return None
+
+
 def _parse_price_history(entries: Any) -> list[PriceHistoryEntry]:
     history: list[PriceHistoryEntry] = []
     if not isinstance(entries, list):
         return history
     for entry in entries:
+        if not isinstance(entry, dict):
+            continue
         history.append(
             PriceHistoryEntry(
-                date=_safe_str(entry.get("date")) if isinstance(entry, dict) else None,
-                price=_safe_float(entry.get("price")) if isinstance(entry, dict) else None,
-                event=_safe_str(entry.get("event")) if isinstance(entry, dict) else None,
+                date=_safe_str(_coalesce(entry, "date", "eventDate")),
+                price=_safe_float(_coalesce(entry, "price", "listPrice", "amount")),
+                event=_safe_str(_coalesce(entry, "event", "type")),
             )
         )
     return history
@@ -213,13 +245,13 @@ def _parse_comparables(entries: Any) -> list[ComparableSale]:
         comps.append(
             ComparableSale(
                 address=_safe_str(entry.get("address")),
-                distance_miles=_safe_float(entry.get("distance_miles") or entry.get("distance")),
-                sold_date=_safe_str(entry.get("sold_date")),
-                sold_price=_safe_float(entry.get("sold_price") or entry.get("price")),
-                beds=_safe_float(entry.get("beds")),
-                baths=_safe_float(entry.get("baths")),
-                sqft=_safe_float(entry.get("sqft")),
-                price_per_sqft=_safe_float(entry.get("price_per_sqft")),
+                distance_miles=_safe_float(_coalesce(entry, "distance_miles", "distanceMiles", "distance")),
+                sold_date=_safe_str(_coalesce(entry, "sold_date", "soldDate")),
+                sold_price=_safe_float(_coalesce(entry, "sold_price", "soldPrice", "price")),
+                beds=_safe_float(_coalesce(entry, "beds", "bedrooms")),
+                baths=_safe_float(_coalesce(entry, "baths", "bathrooms")),
+                sqft=_safe_float(_coalesce(entry, "sqft", "square_feet", "squareFeet")),
+                price_per_sqft=_safe_float(_coalesce(entry, "price_per_sqft", "pricePerSqft")),
             )
         )
     return comps
@@ -238,18 +270,64 @@ def _build_listing_snapshot(
     fees_data = fees_data or {}
     metrics_data = metrics_data or {}
     price_history = price_history_data if price_history_data is not None else property_data.get("price_history")
+    hoa_section = fees_data.get("hoa") if isinstance(fees_data.get("hoa"), dict) else {}
     return ListingSnapshot(
-        list_price=_safe_float(property_data.get("list_price") or property_data.get("price")),
-        status=_safe_str(property_data.get("status")),
-        beds=_safe_float(property_data.get("beds")),
-        baths=_safe_float(property_data.get("baths")),
-        sqft=_safe_float(property_data.get("sqft")),
-        year_built=_safe_int(property_data.get("year_built")),
-        property_tax=_safe_float(taxes_data.get("annual") or property_data.get("property_tax")),
-        hoa_fee=_safe_float(fees_data.get("hoa_monthly") or property_data.get("hoa_fee")),
-        days_on_market=_safe_int(property_data.get("days_on_market") or metrics_data.get("days_on_market")),
+        list_price=_safe_float(
+            _coalesce(
+                property_data,
+                "list_price",
+                "listPrice",
+                "listing_price",
+                "listingPrice",
+                "price",
+            )
+        ),
+        status=_safe_str(_coalesce(property_data, "status", "listing_status", "listingStatus")),
+        beds=_safe_float(_coalesce(property_data, "beds", "bedrooms", "bed_count", "bedroomsTotal")),
+        baths=_safe_float(_coalesce(property_data, "baths", "bathrooms", "bath_count", "bathroomsTotal")),
+        sqft=_safe_float(
+            _coalesce(
+                property_data,
+                "sqft",
+                "square_feet",
+                "squareFeet",
+                "living_area",
+                "livingArea",
+            )
+        ),
+        year_built=_safe_int(_coalesce(property_data, "year_built", "yearBuilt")),
+        property_tax=_safe_float(
+            _pick(
+                _coalesce(taxes_data, "annual", "annual_amount", "annualAmount", "property_tax", "propertyTax"),
+                _coalesce(property_data, "property_tax", "propertyTax"),
+            )
+        ),
+        hoa_fee=_safe_float(
+            _pick(
+                _coalesce(fees_data, "hoa_monthly", "hoaMonthly", "hoa_fee", "hoaFee", "hoa"),
+                _coalesce(hoa_section, "monthly", "monthly_fee", "monthlyFee", "amount"),
+                _coalesce(property_data, "hoa_fee", "hoaFee"),
+            )
+        ),
+        days_on_market=_safe_int(
+            _pick(
+                _coalesce(property_data, "days_on_market", "daysOnMarket", "dom"),
+                _coalesce(metrics_data, "days_on_market", "daysOnMarket", "dom"),
+            )
+        ),
         price_history=_parse_price_history(price_history),
-        price_reduction_count=_safe_int(property_data.get("price_reduction_count") or metrics_data.get("price_cuts")),
+        price_reduction_count=_safe_int(
+            _pick(
+                _coalesce(
+                    property_data,
+                    "price_reduction_count",
+                    "priceReductionCount",
+                    "price_cuts",
+                    "priceCuts",
+                ),
+                _coalesce(metrics_data, "price_cuts", "priceCuts", "price_reduction_count", "priceReductionCount"),
+            )
+        ),
     )
 
 

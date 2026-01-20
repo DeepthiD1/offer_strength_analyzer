@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Sequence
 
+from .analytics import FairValueBand
+
 
 @dataclass(slots=True)
 class PriceHistoryEntry:
@@ -81,6 +83,15 @@ class ListingVerification:
     meta: MarketMeta = field(default_factory=MarketMeta)
     missing_fields: list[str] = field(default_factory=list)
     user_reference: ListingSnapshot | None = None
+    verification_level: str = "low_confidence_snapshot"
+    estimated_price_label: str | None = None
+    estimated_price_confidence: str | None = None
+    estimated_price_low: float | None = None
+    estimated_price_high: float | None = None
+    market_type: str | None = None
+    median_price: float | None = None
+    comparable_sales_summary: list[str] = field(default_factory=list)
+    fair_value_ranges: Sequence[FairValueBand] = field(default_factory=tuple)
 
 
 EMPTY_CONTEXT = MarketContext()

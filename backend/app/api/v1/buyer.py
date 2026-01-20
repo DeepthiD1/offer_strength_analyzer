@@ -55,19 +55,21 @@ async def score_offer(payload: BuyerOfferRequest) -> OfferStrengthResponse:
     listing_lookup = await reapi_client.fetch_listing(
         property_id=payload.property_id,
         listing_url=payload.listing_url,
+        property_address=payload.property_address,
     )
     if user_reference_snapshot:
         listing_lookup.user_reference = user_reference_snapshot
-    base_listing_price = (
-        listing_lookup.listing.list_price
-        or payload.listing_price
-        or (user_reference_snapshot.list_price if user_reference_snapshot else None)
-        or payload.offer_price
-    )
     market_context = await reapi_client.fetch_market_context(
         property_address=payload.property_address,
         property_id=payload.property_id,
         listing_url=payload.listing_url,
+    )
+    base_listing_price = (
+        listing_lookup.listing.list_price
+        or market_context.listing.list_price
+        or payload.listing_price
+        or (user_reference_snapshot.list_price if user_reference_snapshot else None)
+        or payload.offer_price
     )
     details = OfferDetails(
         property_address=payload.property_address,

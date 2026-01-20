@@ -41,6 +41,15 @@ class ListingVerificationSchema(BaseModel):
     source_label: str = "Verified from market data"
     confidence_notes: Sequence[str] = ()
     missing_fields: Sequence[str] = ()
+    verification_level: str = "low_confidence_snapshot"
+    estimated_price_label: str | None = None
+    estimated_price_confidence: str | None = None
+    estimated_price_low: float | None = None
+    estimated_price_high: float | None = None
+    market_type: str | None = None
+    median_price: float | None = None
+    comparable_sales_summary: Sequence[str] = ()
+    fair_value_ranges: Sequence[FairValueBandSchema] = ()
 
 
 class ScoreBreakdownSchema(BaseModel):
@@ -257,12 +266,13 @@ class SellerComparisonResponse(BaseModel):
 class ListingLookupRequest(BaseModel):
     property_id: str | None = Field(default=None, min_length=3)
     listing_url: str | None = Field(default=None, min_length=5)
+    property_address: str | None = Field(default=None, min_length=3)
     user_reference_listing: UserReferenceListingSchema | None = None
 
     @model_validator(mode="after")
     def validate_lookup_identifier(cls, values: "ListingLookupRequest") -> "ListingLookupRequest":
-        if not values.property_id and not values.listing_url:
-            raise ValueError("Provide property_id or listing_url to verify listing facts.")
+        if not values.property_id and not values.listing_url and not values.property_address:
+            raise ValueError("Provide property_id, listing_url, or property_address to verify listing facts.")
         return values
 
 
